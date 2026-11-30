@@ -1,0 +1,24 @@
+# Installed to /etc/apparmor.d/k3s-runc by `task k3s:apparmor:install`.
+#
+# This profile confines nothing. It only gives k3s's bundled runc a name, exactly as Ubuntu's own
+# /etc/apparmor.d/runc does for /usr/sbin/runc (which k3s does not use).
+#
+# Ubuntu 26.04 sets kernel.apparmor_restrict_unprivileged_unconfined=1. With that set, kernels from
+# 7.0.0-42 turn a profile change made by a process with the bare "unconfined" label into a stack, so
+# containers run as "cri-containerd.apparmor.d//&unconfined". Processes in a container then cannot
+# signal each other (PostgreSQL hangs), and host profiles such as "transmission-daemon" attach to
+# binaries inside containers. A runtime with a named label is exempt.
+#
+# https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2172640
+# https://github.com/containerd/containerd/issues/14485
+#
+# ABI 4.0 rather than 5.0 so that it also loads on Ubuntu 24.04, ahead of an upgrade.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile k3s-runc /var/lib/rancher/k3s/data/*/bin/runc flags=(unconfined) {
+  /var/lib/rancher/k3s/data/*/bin/runc mr,
+
+  include if exists <local/k3s-runc>
+}
