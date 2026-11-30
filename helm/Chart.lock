@@ -1,9 +1,9 @@
 dependencies:
 - name: nvidia-device-plugin
   repository: https://nvidia.github.io/k8s-device-plugin
-  version: 0.20.1
+  version: 0.20.2
 - name: tailscale-operator
   repository: https://pkgs.tailscale.com/helmcharts
   version: 1.104.7
-digest: sha256:9a40198cc920252d811003cb868403d63c5cc60ef6aa16a396759642fc1f6248
-generated: "2026-11-13T04:32:47.535840701Z"
+digest: sha256:455a13e116dc91d817680e69ae902c096bc73139ac80bb4dfd9f3e32e7b66769
+generated: "2026-11-30T17:04:26.428008186Z"
