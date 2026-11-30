@@ -36,13 +36,12 @@ bazarr:
 # Vault (see infrastructure/main.tf), which is the chart's own documented fallback and keeps the
 # credential out of this file, matching every other secret in this repo.
 tailscale-operator:
-  # The chart ships its CRDs (ProxyGroup, ProxyClass, Connector, ...) as ordinary templates
-  # gated on this value rather than in a genuine crds/ folder, so --skip-crds on the release
-  # has no effect on them. Pre-applying them via `task tailscale:crds:apply` (so the ProxyGroup
-  # custom resource below never races the CRD's registration) and then also letting this release
-  # manage them would hit the same ownership conflict documented in README.md for the nvidia
-  # RuntimeClass - so this chart's own release never touches them.
-  installCRDs: false
+  # The chart ships its CRDs (ProxyGroup, ProxyClass, Connector, ...) as ordinary templates gated
+  # on this value, so they're installed and upgraded with this release (--skip-crds on the
+  # release only affects genuine crds/ folders, not these). Unlike a crds/ folder this lets Helm
+  # upgrade them. See README.md's "Remote access" section for the one-time adoption of CRDs that
+  # were previously applied by hand, and for what a brand-new cluster needs.
+  installCRDs: true
   operatorConfig:
     hostname: home-media-server-operator
     # The controller itself, not the data-plane proxies (those are tailscale.proxyGroup.resources

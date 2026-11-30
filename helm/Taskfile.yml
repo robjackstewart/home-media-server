@@ -40,31 +40,6 @@ tasks:
     cmds:
       - helm dependency update
 
-  crds:apply:
-    desc: Apply all required CRDs
-    cmds:
-      - task tailscale:crds:apply
-
-  tailscale:crds:apply:
-    desc: |
-      Apply the tailscale-operator CRDs (ProxyGroup, ProxyClass, Connector, ...) from the local
-      subchart before the release, so the ProxyGroup custom resource in templates/tailscale.yaml
-      never races the CRD's own registration. The chart ships these as ordinary templates gated
-      on .Values.installCRDs rather than in a genuine crds/ directory, so `helm show crds` won't
-      find them - `helm template` with --show-only does. They are named
-      templates/tailscale.com_<plural>.yaml (older chart versions used templates/<kind>.yaml, which
-      broke this task when 1.102 -> 1.104 renamed them), so match them with a glob instead of
-      listing each file. The published .tgz filename carries a build suffix and digest, hence the
-      other glob.
-    set: [pipefail]
-    cmds:
-      - |
-        TS_VERSION=$(grep -A2 'tailscale-operator' Chart.lock | grep version | awk '{print $2}')
-        TS_CHART=$(ls ./charts/tailscale-operator-${TS_VERSION}-*.tgz | head -1)
-        helm template tailscale-operator "$TS_CHART" --set installCRDs=true \
-          --show-only 'templates/tailscale.com_*.yaml' \
-          | kubectl apply --server-side -f -
-
   release:
     desc: Create a helm release
     preconditions:
