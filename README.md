@@ -127,6 +127,30 @@ Terraform creates the Kubernetes operator's own OAuth client itself
 tagged `tag:k8s-operator`, and wires its resulting credentials straight into the Kubernetes
 secret the operator reads - no second manually-created client or extra Key Vault secrets needed.
 
+The operator's CRDs (ProxyGroup, ProxyClass, ...) are installed and upgraded by the Helm release
+itself (`installCRDs: true` in `helm/values.yaml`). Two consequences:
+
+- A cluster whose CRDs were applied some other way (e.g. the old `task helm:crds:apply`) must hand
+  them to Helm once, or `helm upgrade` aborts with an "invalid ownership metadata" error:
+
+  ```sh
+  for crd in $(kubectl get crd -o name | grep '\.tailscale\.com$'); do
+    kubectl label "$crd" app.kubernetes.io/managed-by=Helm --overwrite
+    kubectl annotate "$crd" meta.helm.sh/release-name=home-media-server \
+      meta.helm.sh/release-namespace=home-media-server --overwrite
+  done
+  ```
+
+- Helm checks every resource kind against the cluster before it creates anything, so on a cluster
+  that has never had these CRDs, the release's own `ProxyGroup`/`ProxyClass`
+  (`helm/templates/tailscale.yaml`) fail that check and the very first install aborts. On a brand-new
+  cluster, apply the CRDs once, run the adoption loop above, then `task recreate`:
+
+  ```sh
+  helm template tailscale-operator helm/charts/tailscale-operator-*.tgz --set installCRDs=true \
+    --show-only 'templates/tailscale.com_*.yaml' | kubectl apply --server-side -f -
+  ```
+
 Two things worth knowing before your first apply:
 
 - `tailscale_acl` **replaces the entire tailnet policy file**, and `tailscale_tailnet_settings`
