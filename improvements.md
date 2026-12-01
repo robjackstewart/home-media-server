@@ -7,7 +7,6 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 - **Media**: Jellyfin (GPU-accelerated), Sonarr, Radarr, Bazarr, Prowlarr, Transmission+Gluetun (Mullvad WireGuard VPN), Seerr (media request portal)
 - **Books & comics**: Bookshelf (ebook downloader, a maintained Readarr fork, backed by a self-hosted rreading-glasses + Postgres metadata service for its own Hardcover API quota), Mylar3 (comic downloader), Kavita (reader + Send-to-Kindle, the only reader in this stack) - all synced to Prowlarr/Transmission the same way as Sonarr/Radarr
 - **Automation**: Home Assistant
-- **Household**: BabyBuddy (childcare tracking), Gramps Web (genealogy, with a Celery worker + Valkey broker)
 - **Dashboard**: Heimdall
 - **Ingress**: Tailscale Kubernetes operator, each app its own `Ingress` behind a shared `ProxyGroup`, reachable only over the tailnet at `https://<subdomain>.<tailnet>.ts.net`
 - **Auth**: tailnet membership (`tailscale_acl`) - no separate auth layer; nothing is publicly reachable
@@ -44,7 +43,7 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 ### SEC-9: Tailnet ACL Grants Every Member Full Admin on Every App
 **Requirement:** Least-privilege authorization, not just authentication, over the tailnet
 - **Current State:** `tailscale_acl` in `infrastructure/main.tf` grants `autogroup:member` unrestricted `ip: ["*"]` access to every device tagged `tag:k8s` — i.e. every app. Combined with the `arrExternalAuthInitContainer` helper, which forces Sonarr/Radarr/Prowlarr/etc.'s own `AuthenticationMethod` to `External` (because tailnet membership was assumed to *be* the authorization boundary), any tailnet member — including a shared or guest device — has full admin on every *arr app, Transmission (which has no RPC auth of its own either) and Home Assistant, not just consumer apps like Jellyfin/Seerr/Kavita.
-- **Improvement:** Split the ACL `grants` into a consumer tier (Jellyfin, Seerr, Kavita, Heimdall) open to `autogroup:member`, and an admin tier (Sonarr, Radarr, Prowlarr, Transmission, Bazarr, Mylar3, Bookshelf, Home Assistant, BabyBuddy, Gramps) restricted to a new `group:admins`. Add the ACL policy's `tests` block so a bad grant fails `terraform apply` instead of silently widening access.
+- **Improvement:** Split the ACL `grants` into a consumer tier (Jellyfin, Seerr, Kavita, Heimdall) open to `autogroup:member`, and an admin tier (Sonarr, Radarr, Prowlarr, Transmission, Bazarr, Mylar3, Bookshelf, Home Assistant) restricted to a new `group:admins`. Add the ACL policy's `tests` block so a bad grant fails `terraform apply` instead of silently widening access.
 - **Caveat:** Needs tagging each app's Service/Ingress by tier, and deciding who belongs in `group:admins` in the Tailscale admin console first.
 
 ### SEC-3: Enable Key Vault Purge Protection — on the Common Vault
@@ -74,7 +73,7 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 
 ### SEC-5: Pin All Images to a Real Tag or Digest
 **Requirement:** Reproducibility, supply-chain security, and (as a side effect) automated updates
-- **Current State:** Gluetun (both instances), Transmission, and the dead `calibre` block use `latest`. `rreading-glasses` (`hardcover`), `postgres` (`'18'`) and `valkey` (`'9-alpine'`) are pinned to a real but non-semver or partial tag with no fixed patch version, so a restart can pull a materially different image under the same tag.
+- **Current State:** Gluetun (both instances), Transmission, and the dead `calibre` block use `latest`. `rreading-glasses` (`hardcover`) and `postgres` (`'18'`) are pinned to a real but non-semver or partial tag with no fixed patch version, so a restart can pull a materially different image under the same tag.
 - **Improvement:** Pin every image to either a specific semver tag (where the upstream publishes one) or a content digest (`image@sha256:...`) where it doesn't. Renovate's digest-pinning support (`pinDigests`, or `image@sha256:...` with a floating tag comment) tracks floating tags like `hardcover`/`latest` just as well as it tracks semver — it raises a PR whenever the digest moves, there's no fundamental gap here, just images that were never pinned in the first place.
 - **Note:** Supersedes the old OPS-3 item, which incorrectly claimed Renovate "cannot track" floating-tag images — it can, via digest pinning, once they're pinned at all.
 
@@ -90,9 +89,9 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 
 ### REL-3: Back Up Config Data
 **Requirement:** Data protection & disaster recovery — some of this data is irreplaceable
-- **Current State:** No backup or restore strategy at all. All application state lives in host-path PVCs: 5 Gi config, 600 Gi media. Gramps (genealogy) and BabyBuddy (childcare tracking) hold data that cannot be re-downloaded or regenerated if the config volume is lost, unlike media libraries or *arr app state.
-- **Improvement:** A CronJob (declared in this chart, not configured by hand on the host) running restic or kopia against `/srv/home-media-server/config` only — not the 600 Gi media volume — to Azure Blob Storage. Lean on the *arr apps' own scheduled backup/export features (Sonarr/Radarr's built-in zip backups, a Gramps export) to get consistent snapshots of SQLite-backed state rather than risking a live copy of an open database file. Document and actually test a restore.
-- **Note:** Raised in priority relative to the old Velero-based version of this item: Velero doesn't suit `local` PersistentVolumes well (no CSI snapshotter here, so it would need node-agent file-level backup) for comparatively little gain over a much simpler in-repo CronJob, and the irreplaceable-data risk (Gramps/BabyBuddy) makes this more urgent than "medium reliability" implies.
+- **Current State:** No backup or restore strategy at all. All application state lives in host-path PVCs: 5 Gi config, 600 Gi media. Losing the config volume means rebuilding every app's settings, library state and history by hand.
+- **Improvement:** A CronJob (declared in this chart, not configured by hand on the host) running restic or kopia against `/srv/home-media-server/config` only — not the 600 Gi media volume — to Azure Blob Storage. Lean on the *arr apps' own scheduled backup/export features (Sonarr/Radarr's built-in zip backups) to get consistent snapshots of SQLite-backed state rather than risking a live copy of an open database file. Document and actually test a restore.
+- **Note:** Raised in priority relative to the old Velero-based version of this item: Velero doesn't suit `local` PersistentVolumes well (no CSI snapshotter here, so it would need node-agent file-level backup) for comparatively little gain over a much simpler in-repo CronJob.
 - **Caveat:** Carries an ongoing Azure Blob Storage cost (storage + egress for restores). The config-only footprint (a few GB) keeps this small; size it before picking a retention window.
 
 ### REL-1: Add Missing Health Probes
@@ -309,7 +308,7 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 **Requirement:** Reduce copy-paste drift across near-identical apps
 - **Current State:** The chart's ~22 templates (roughly 1,900 lines) repeat the same shape for every linuxserver-style app: a Service, a single-replica StatefulSet, the `media`/`config` volumes, the `TZ`/`PUID`/`PGID` env block, and startup/liveness/readiness HTTP probes — with only the app name, image, port and mount paths actually varying.
 - **Improvement:** Extend `helm/templates/functions.tpl` (which already has a `tailscaleIngress` and `arrExternalAuthInitContainer` helper following this pattern) with a few more named templates — e.g. `linuxserverEnv` for the TZ/PUID/PGID block, `httpProbes` for the standard probe shape — and migrate the simpler apps over one at a time.
-- **Caveat:** Not every app fits the pattern (Transmission's Gluetun sidecar, Gramps' Celery worker) — this is about the ~15 apps that do, not a wholesale rewrite. Migrating to a full third-party library chart (e.g. bjw-s `app-template`) isn't worth it for this scale; a few more in-repo helpers is enough.
+- **Caveat:** Not every app fits the pattern (Transmission's Gluetun sidecar, rreading-glasses' Postgres sidecar) — this is about the ~15 apps that do, not a wholesale rewrite. Migrating to a full third-party library chart (e.g. bjw-s `app-template`) isn't worth it for this scale; a few more in-repo helpers is enough.
 
 ### MAINT-5: Pin the Dev Toolchain
 **Requirement:** Reproducible tooling, not just reproducible cluster/app state
@@ -324,7 +323,7 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 |---|-----|-------|----------|
 | 1 | SEC-8 | Lock down the self-hosted runner (immediate mitigations) | Security |
 | 2 | OPS-1 | GitOps with Flux, via Azure Arc — retires the self-hosted runner | Operations |
-| 3 | REL-3 | Back up config data (Gramps/BabyBuddy is irreplaceable) | Reliability |
+| 3 | REL-3 | Back up config data | Reliability |
 | 4 | SEC-5 | Pin all images to a real tag or digest | Security |
 | 5 | REL-6 | Switch pinned images from `pullPolicy: Always` to `IfNotPresent` | Reliability |
 | 6 | SEC-9 | Split the tailnet ACL into consumer/admin tiers | Security |
