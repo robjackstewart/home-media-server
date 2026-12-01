@@ -220,7 +220,7 @@ rreadingGlasses:
   postgres:
     image:
       repository: postgres
-      tag: '18'
+      tag: '19'
       registry: docker.io
       pullPolicy: IfNotPresent
     user: rreading-glasses
