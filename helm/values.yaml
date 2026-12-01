@@ -212,7 +212,7 @@ rreadingGlasses:
   image:
     repository: blampe/rreading-glasses
     # Upstream only publishes floating `hardcover`/`latest` tags, no versioned releases, so -
-    # like gluetun/transmission/payment-manager (see improvements.md OPS-3) - Renovate can't track
+    # like gluetun/transmission (see improvements.md OPS-3) - Renovate can't track
     # this one for updates; `pullPolicy: Always` is what keeps it current.
     tag: hardcover
     registry: docker.io
@@ -304,7 +304,7 @@ paymentManager:
   clusterIP: 10.43.178.130
   image:
     repository: robjackstewart/payment-manager
-    tag: latest
+    tag: '0.3.0'
     registry: ghcr.io
     pullPolicy: Always
   ports:
