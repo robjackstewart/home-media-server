@@ -37,6 +37,44 @@ spec:
           persistentVolumeClaim:
             claimName: config
       initContainers:
+        # Postgres can't read another major version's data directory, and the 18+ images refuse to
+        # start if they find one at /var/lib/postgresql/*/docker, so a major bump would otherwise
+        # crash-loop (as 17 -> 18 did, see #573). This database is only a cache of records
+        # rreading-glasses re-fetches from Hardcover on demand, so rather than running pg_upgrade
+        # (which needs both versions' binaries) the old directory is moved aside and the new major
+        # initialises empty.
+        #
+        # Moved, not deleted, and into a dot-directory because the image's `*` glob skips those.
+        # .superseded is never cleaned up automatically - delete it by hand once it isn't wanted.
+        # Does nothing unless the tag's major differs from the data's, and can never move the
+        # current major's directory; `required` fails the render if the tag has no leading number,
+        # since an empty PG_MAJOR would otherwise match nothing and move the live data.
+        - name: set-aside-old-postgres-data
+          image: {{ include "image" .Values.hostStorageBootstrap.image }}
+          imagePullPolicy: {{ .Values.hostStorageBootstrap.image.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+          env:
+            - name: PG_MAJOR
+              value: {{ required "rreadingGlasses.postgres.image.tag must start with the Postgres major version" (regexFind "^[0-9]+" (toString .Values.rreadingGlasses.postgres.image.tag)) | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              cd /var/lib/postgresql
+              for dir in */docker; do
+                [ -s "$dir/PG_VERSION" ] || continue
+                major="${dir%/docker}"
+                [ "$major" = "$PG_MAJOR" ] && continue
+                mkdir -p .superseded
+                mv "$major" ".superseded/$major-$(date +%Y%m%d%H%M%S)"
+                echo "Moved Postgres $major data aside; Postgres $PG_MAJOR will start empty"
+              done
+          volumeMounts:
+            - name: config
+              mountPath: /var/lib/postgresql
+              subPath: rreading-glasses/postgres
         # The official postgres image insists its data directory already belongs to its own fixed
         # postgres user (uid/gid 999) and, unlike the linuxserver images elsewhere in this chart,
         # never chowns it itself from root - so without this it fails to initdb on a freshly
@@ -75,11 +113,10 @@ spec:
             - containerPort: {{ .Values.rreadingGlasses.postgres.ports.postgres }}
           volumeMounts:
             # Postgres 18+ stores data in a major-version-specific subdirectory
-            # (/var/lib/postgresql/18/docker) so that in-place `pg_upgrade --link` never has to
-            # cross a mount boundary, and the image refuses to start if it finds an older
-            # version's data at the pre-18 location of /var/lib/postgresql/data. The mount
-            # therefore sits one level up, at /var/lib/postgresql, and the image picks the
-            # subdirectory. See https://github.com/docker-library/postgres/pull/1259.
+            # (/var/lib/postgresql/<major>/docker), so the mount sits one level up, at
+            # /var/lib/postgresql, and the image picks the subdirectory. The image does not upgrade
+            # older data itself - see the set-aside-old-postgres-data init container above, and
+            # https://github.com/docker-library/postgres/pull/1259.
             - name: config
               mountPath: /var/lib/postgresql
               subPath: rreading-glasses/postgres
