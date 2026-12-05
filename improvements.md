@@ -4,7 +4,7 @@
 
 A native k3s single-node cluster (installed as a systemd service, configured declaratively from
 `k3s/config.yaml` — see `k3s/Taskfile.yml`) on a host with an NVIDIA GPU. Services:
-- **Media**: Jellyfin (GPU-accelerated), Sonarr, Radarr, Bazarr, Prowlarr, Transmission+Gluetun (Mullvad WireGuard VPN), Seerr (media request portal)
+- **Media**: Jellyfin (GPU-accelerated), Sonarr, Radarr, Bazarr (+ Lingarr/LibreTranslate for subtitle translation), Prowlarr, Transmission+Gluetun (Mullvad WireGuard VPN), Seerr (media request portal)
 - **Books & comics**: Bookshelf (ebook downloader, a maintained Readarr fork, backed by a self-hosted rreading-glasses + Postgres metadata service for its own Hardcover API quota), Mylar3 (comic downloader), Kavita (reader + Send-to-Kindle, the only reader in this stack) - all synced to Prowlarr/Transmission the same way as Sonarr/Radarr
 - **Automation**: Home Assistant
 - **Dashboard**: Heimdall
@@ -42,7 +42,7 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 ### SEC-9: Tailnet ACL Grants Every Member Full Admin on Every App
 **Requirement:** Least-privilege authorization, not just authentication, over the tailnet
 - **Current State:** `tailscale_acl` in `infrastructure/main.tf` grants `autogroup:member` unrestricted `ip: ["*"]` access to every device tagged `tag:k8s` — i.e. every app. Combined with the `arrExternalAuthInitContainer` helper, which forces Sonarr/Radarr/Prowlarr/etc.'s own `AuthenticationMethod` to `External` (because tailnet membership was assumed to *be* the authorization boundary), any tailnet member — including a shared or guest device — has full admin on every *arr app, Transmission (which has no RPC auth of its own either) and Home Assistant, not just consumer apps like Jellyfin/Seerr/Kavita.
-- **Improvement:** Split the ACL `grants` into a consumer tier (Jellyfin, Seerr, Kavita, Heimdall) open to `autogroup:member`, and an admin tier (Sonarr, Radarr, Prowlarr, Transmission, Bazarr, Mylar3, Bookshelf, Home Assistant) restricted to a new `group:admins`. Add the ACL policy's `tests` block so a bad grant fails `terraform apply` instead of silently widening access.
+- **Improvement:** Split the ACL `grants` into a consumer tier (Jellyfin, Seerr, Kavita, Heimdall) open to `autogroup:member`, and an admin tier (Sonarr, Radarr, Prowlarr, Transmission, Bazarr, Lingarr, Mylar3, Bookshelf, Home Assistant) restricted to a new `group:admins`. Add the ACL policy's `tests` block so a bad grant fails `terraform apply` instead of silently widening access.
 - **Caveat:** Needs tagging each app's Service/Ingress by tier, and deciding who belongs in `group:admins` in the Tailscale admin console first.
 
 ### SEC-3: Enable Key Vault Purge Protection — on the Common Vault

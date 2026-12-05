@@ -29,6 +29,47 @@ bazarr:
     movieThreshold: 86
     fixFramerate: true
     maxOffsetSeconds: 60
+  # Enforced into config.yaml (general.ignore_vobsub_subs / ignore_pgs_subs) by the same init
+  # container. Image-based embedded tracks (VobSub/PGS) can't be extracted, synced or translated
+  # since Bazarr has no OCR, yet unless ignored they count as "language present" - so Bazarr never
+  # downloaded an English .srt for e.g. Ghosts (2019), leaving nothing to translate to Hungarian.
+  ignoreBitmapSubs: true
+  # Enforced into config.yaml's translator block by the same init container, so "Translate" in
+  # Bazarr always goes to the in-cluster Lingarr (helm/templates/lingarr.yaml) rather than the
+  # rate-limited free Google Translate scraper.
+  translator:
+    type: lingarr
+    url: http://lingarr-service:9876
+
+# Bazarr's subtitle translator, with a LibreTranslate sidecar as its engine
+# (helm/templates/lingarr.yaml). Its UI is only needed for the one-time onboarding.
+lingarr:
+  subdomain: lingarr
+  clusterIP: 10.43.178.138
+  image:
+    repository: lingarr-translate/lingarr
+    tag: '1.5.0'
+    registry: ghcr.io
+    pullPolicy: IfNotPresent
+  ports:
+    http: 9876
+  sourceLanguages:
+    - name: English
+      code: en
+  targetLanguages:
+    - name: Hungarian
+      code: hu
+  libretranslate:
+    image:
+      repository: libretranslate/libretranslate
+      tag: 'v1.10.0'
+      registry: docker.io
+      pullPolicy: IfNotPresent
+    # Comma-separated ISO codes to download and load models for - must cover every source and
+    # target language above.
+    languages: en,hu
+    ports:
+      http: 5000
 
 # Kubernetes operator that joins the cluster to the tailnet and exposes each app as its own
 # Tailscale Ingress (helper in templates/functions.tpl). oauth.clientId/clientSecret are
