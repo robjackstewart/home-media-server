@@ -1,0 +1,168 @@
+# Lingarr (https://github.com/lingarr-translate/lingarr) as Bazarr's subtitle translator, backed by
+# a self-hosted LibreTranslate. Bazarr's built-in "Google Translate" option scrapes the free web
+# endpoint one request per subtitle line across 10 threads, so a single episode blows straight
+# through Google's ~5 req/s limit. Bazarr sends Lingarr the whole file in one request instead, and
+# LibreTranslate runs locally with no quota at all.
+#
+# LibreTranslate is a sidecar in the same pod, reached over localhost - the same shape as
+# rreading-glasses' Postgres - since nothing but Lingarr talks to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: lingarr-service
+spec:
+  clusterIP: {{ .Values.lingarr.clusterIP }}
+  ports:
+  - name: http
+    port: {{ .Values.lingarr.ports.http }}
+    targetPort: {{ .Values.lingarr.ports.http }}
+    protocol: TCP
+  selector:
+    app: lingarr
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: lingarr
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lingarr
+  template:
+    metadata:
+      labels:
+        app: lingarr
+    spec:
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: config
+        - name: media
+          persistentVolumeClaim:
+            claimName: media
+      initContainers:
+        # The LibreTranslate image runs as its own fixed user (uid/gid 1032) and never chowns its
+        # model directory, but the kubelet creates a fresh subPath owned by root:root - without
+        # this it can't download its language models on first boot.
+        - name: chown-libretranslate-models
+          image: {{ include "image" .Values.hostStorageBootstrap.image }}
+          imagePullPolicy: {{ .Values.hostStorageBootstrap.image.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+          command:
+            - sh
+            - -c
+            - chown -R 1032:1032 /home/libretranslate/.local
+          volumeMounts:
+            - name: config
+              mountPath: /home/libretranslate/.local
+              subPath: lingarr/libretranslate
+      containers:
+        - name: libretranslate
+          image: {{ include "image" .Values.lingarr.libretranslate.image }}
+          imagePullPolicy: {{ .Values.lingarr.libretranslate.image.pullPolicy }}
+          env:
+            # Only download/load the models actually needed (both directions between these),
+            # instead of every language pair - far less disk, RAM and first-boot time.
+            - name: LT_LOAD_ONLY
+              value: {{ .Values.lingarr.libretranslate.languages | quote }}
+            - name: LT_UPDATE_MODELS
+              value: "true"
+            # One gunicorn worker per thread, each holding its own copy of the models - 4 (the
+            # default) multiplies memory for no benefit, since Lingarr runs one job at a time.
+            - name: LT_THREADS
+              value: "2"
+            - name: LT_DISABLE_WEB_UI
+              value: "true"
+          resources:
+            limits:
+              cpu: '4'
+              memory: 3Gi
+          ports:
+            - containerPort: {{ .Values.lingarr.libretranslate.ports.http }}
+          volumeMounts:
+            - name: config
+              mountPath: /home/libretranslate/.local
+              subPath: lingarr/libretranslate
+          # First boot downloads the language models before the server listens - allow ~10 min.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.lingarr.libretranslate.ports.http }}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.lingarr.libretranslate.ports.http }}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+        - name: lingarr
+          image: {{ include "image" .Values.lingarr.image }}
+          imagePullPolicy: {{ .Values.lingarr.image.pullPolicy }}
+          env:
+            - name: TZ
+              value: {{ .Values.Timezone }}
+            # The .NET 8+ base image otherwise listens on 8080.
+            - name: ASPNETCORE_URLS
+              value: http://+:{{ .Values.lingarr.ports.http }}
+            - name: DB_CONNECTION
+              value: sqlite
+            # Re-applied on every start, so the translation backend can't drift from what's
+            # declared here (Lingarr deletes any service not listed).
+            - name: SERVICE_TYPE
+              value: libretranslate
+            - name: LIBRE_TRANSLATE_URL
+              value: http://localhost:{{ .Values.lingarr.libretranslate.ports.http }}
+            - name: SOURCE_LANGUAGES
+              value: {{ .Values.lingarr.sourceLanguages | toJson | quote }}
+            - name: TARGET_LANGUAGES
+              value: {{ .Values.lingarr.targetLanguages | toJson | quote }}
+            # Tailnet membership is this chart's authorization boundary (see
+            # arrExternalAuthInitContainer in functions.tpl), so Lingarr's own login/API key is
+            # off - Bazarr then needs no token. Lingarr re-applies this on every start.
+            - name: AUTH_ENABLED
+              value: "false"
+          resources:
+            limits:
+              cpu: '1'
+              memory: 512Mi
+          ports:
+            - containerPort: {{ .Values.lingarr.ports.http }}
+          volumeMounts:
+            - name: config
+              mountPath: /app/config
+              subPath: lingarr/config
+            # Same paths Sonarr/Radarr report (Lingarr 1.4.1+ dropped path mapping), so its own
+            # library view and translate actions can find each episode's subtitle files on disk.
+            - name: media
+              mountPath: /tv
+              subPath: tv
+            - name: media
+              mountPath: /movies
+              subPath: movies
+          # tcpSocket: Lingarr has no unauthenticated health endpoint.
+          startupProbe:
+            tcpSocket:
+              port: {{ .Values.lingarr.ports.http }}
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 20
+          livenessProbe:
+            tcpSocket:
+              port: {{ .Values.lingarr.ports.http }}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+---
+{{ include "tailscaleIngress" (dict
+     "name" "lingarr-ingress"
+     "subdomain" .Values.lingarr.subdomain
+     "service" "lingarr-service"
+     "port" .Values.lingarr.ports.http
+     "proxyGroup" .Values.tailscale.proxyGroup.name) }}

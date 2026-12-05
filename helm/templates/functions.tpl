@@ -100,6 +100,10 @@ spec:
 # image: dict    - {registry, repository, tag, pullPolicy} - reuses hostStorageBootstrap's busybox
 # subPath: string - the app's own subdirectory under the shared config PVC (e.g. "bazarr")
 # subsync: dict  - {useSubsync, seriesThreshold, movieThreshold, fixFramerate, maxOffsetSeconds}
+# ignoreBitmapSubs: bool - general.ignore_vobsub_subs / ignore_pgs_subs (see values.yaml)
+# translator: dict - {type, url} - translator.translator_type / lingarr_url
+#
+# The same scoped-sed approach also enforces those general: and translator: keys.
 
 {{- define "bazarrSubsyncInitContainer" -}}
 - name: force-subsync
@@ -111,6 +115,8 @@ spec:
     - |
       if [ -f /config/config/config.yaml ]; then
         sed -i -e '/^subsync:/,/^[a-z_]*:$/{ s|^  use_subsync: .*|  use_subsync: {{ .subsync.useSubsync }}|; s|^  use_subsync_threshold: .*|  use_subsync_threshold: true|; s|^  use_subsync_movie_threshold: .*|  use_subsync_movie_threshold: true|; s|^  subsync_threshold: .*|  subsync_threshold: {{ .subsync.seriesThreshold }}|; s|^  subsync_movie_threshold: .*|  subsync_movie_threshold: {{ .subsync.movieThreshold }}|; s|^  no_fix_framerate: .*|  no_fix_framerate: {{ not .subsync.fixFramerate }}|; s|^  max_offset_seconds: .*|  max_offset_seconds: {{ .subsync.maxOffsetSeconds }}| }' /config/config/config.yaml
+        sed -i -e '/^general:/,/^[a-z_]*:$/{ s|^  ignore_vobsub_subs: .*|  ignore_vobsub_subs: {{ .ignoreBitmapSubs }}|; s|^  ignore_pgs_subs: .*|  ignore_pgs_subs: {{ .ignoreBitmapSubs }}| }' /config/config/config.yaml
+        sed -i -e '/^translator:/,/^[a-z_]*:$/{ s|^  translator_type: .*|  translator_type: {{ .translator.type }}|; s|^  lingarr_url: .*|  lingarr_url: {{ .translator.url }}| }' /config/config/config.yaml
       fi
   volumeMounts:
     - name: config

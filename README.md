@@ -269,6 +269,25 @@ from, or to send a book to a Kindle.
   below for why), and the sending address added to your Amazon account's *Approved Personal
   Document E-mail List*.
 
+## Subtitle translation
+
+Bazarr's **Translate** action goes to **[Lingarr](https://github.com/lingarr-translate/lingarr)**
+(`helm/templates/lingarr.yaml`), which uses a self-hosted
+**[LibreTranslate](https://github.com/LibreTranslate/LibreTranslate)** sidecar as its engine. No
+external API, quota or key is involved. Bazarr's translator type and Lingarr URL are enforced by its
+init container (`bazarr.translator` in `values.yaml`). Lingarr's own auth is off (`AUTH_ENABLED=false`),
+so Bazarr needs no token. LibreTranslate only loads the languages in
+`lingarr.libretranslate.languages` (`en,hu`), so add a code there when adding a language.
+
+- **One-time setup:** after the first deploy, open `https://lingarr.<tailnet>.ts.net` and complete
+  onboarding. Lingarr rejects API calls with `403 Onboarding required` until you do. The first boot
+  also downloads the LibreTranslate models, which takes a few minutes.
+- **Translating:** you need a *text* subtitle (`.srt`/`.ass`) in the source language. Image-based
+  embedded tracks (VobSub `dvd_subtitle`, PGS) can't be translated because Bazarr has no OCR.
+  `bazarr.ignoreBitmapSubs` makes Bazarr treat them as missing, so it downloads a text subtitle
+  first. In Bazarr, open the episode's subtitle row → Tools → **Translate** → pick the target
+  language.
+
 ## Cluster DNS
 
 `k3s/config.yaml` points CoreDNS at `k3s/resolv.conf` (public resolvers, currently 1.1.1.1 and

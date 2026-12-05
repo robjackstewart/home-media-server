@@ -38,7 +38,9 @@ spec:
       {{- include "bazarrSubsyncInitContainer" (dict
            "image" .Values.hostStorageBootstrap.image
            "subPath" "bazarr"
-           "subsync" .Values.bazarr.subsync) | nindent 6 }}
+           "subsync" .Values.bazarr.subsync
+           "ignoreBitmapSubs" .Values.bazarr.ignoreBitmapSubs
+           "translator" .Values.bazarr.translator) | nindent 6 }}
       containers:
       - env:
         - name: TZ
