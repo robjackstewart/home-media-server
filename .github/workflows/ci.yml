@@ -3,6 +3,9 @@ name: Home Media Server CI
 on:
   - pull_request
 
+permissions:
+  contents: read
+
 env:
   tag: ${GITHUB_RUN_ID}-${GITHUB_RUN_NUMBER}
 
@@ -11,9 +14,9 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
       - name: Install devcontainer CLI
@@ -24,8 +27,8 @@ jobs:
 
       # Note: the full `task environment:check` is deliberately not run here. It now includes
       # k3s:environment:check, which requires a running k3s service and /dev/nvidia0 - neither
-      # of which exists on a GitHub-hosted runner. Those are checked on the self-hosted runner
-      # at deploy time instead.
+      # of which exists on a GitHub-hosted runner. Those are checked on the host when
+      # `task recreate` is run there by hand.
       - name: Check helm environment
         run: devcontainer exec --workspace-folder . -- task helm:environment:check
 
