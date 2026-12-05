@@ -12,17 +12,16 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 - **Auth**: tailnet membership (`tailscale_acl`) - no separate auth layer; nothing is publicly reachable
 - **Secrets**: Azure Key Vault → Kubernetes Secrets (injected via Terraform)
 - **Infra**: Terraform on Azure (Key Vault) and Tailscale (ACL policy, OAuth-driven operator)
-- **Deployment**: `task recreate` runs Terraform then `helm upgrade --install`, triggered manually on a self-hosted GitHub Actions runner living on the host itself (see **SEC-8**, **OPS-1**)
+- **Deployment**: `task recreate` runs Terraform then `helm upgrade --install`, run by hand on the host itself; there is no CI deploy path (see **SEC-8**, **OPS-1**)
 
 ---
 
 ## 🔴 HIGH PRIORITY — Security
 
-### SEC-8: Self-Hosted Runner Is Reachable From Any Approved Contributor
+### SEC-8: Self-Hosted Runner Is Reachable From Any Approved Contributor ✅ DONE
 **Requirement:** Stop a public repo's CI from being a path to cluster-admin on the home host
-- **Current State:** This repo is public. `.github/workflows/deploy.yml` runs on a self-hosted runner registered to this host, which is logged into Azure CLI and holds a full cluster-admin kubeconfig. The repo's fork-PR approval setting only requires manual approval for *first-time* contributors — anyone who has ever had one PR merged can open a new PR that edits a workflow to `runs-on: self-hosted` and run arbitrary code on the home server.
-- **Improvement:** Immediately: change fork-PR approval to require review for all outside collaborators, not just first-timers. Add `permissions: contents: read` (least privilege) to both workflows, and pin third-party Actions to commit SHAs rather than floating tags. Longer-term: retire the self-hosted runner entirely — see **OPS-1**, which moves deployment to GitOps (Flux) plus a GitHub-hosted runner authenticated to Azure via OIDC, so no long-lived cluster credential needs to live outside the cluster at all.
-- **Caveat:** This is the single highest-risk item in this roadmap — it's a path from "anyone with a merged PR" to full control of the physical host — and should land before any other item here.
+- **Previous State:** This repo is public. `.github/workflows/deploy.yml` ran on a self-hosted runner registered to this host, which is logged into Azure CLI and holds a full cluster-admin kubeconfig. The fork-PR approval setting only required approval for *first-time* contributors, so anyone with one merged PR could open a new PR that edited `ci.yml` (which runs the fork's own copy on `pull_request`) to `runs-on: self-hosted` and run arbitrary code on the home server.
+- **Improvement:** Removed the self-hosted runner and `deploy.yml` entirely. Deploys are now run by hand with `task recreate` on the host. Fork-PR approval now requires review for all external contributors, the default `GITHUB_TOKEN` is read-only and can't approve PRs, `ci.yml` declares `permissions: contents: read`, and Actions must be pinned to full commit SHAs (kept current by Renovate's `helpers:pinGitHubActionDigests`).
 
 ### SEC-1: Add Resource Requests/Limits to All Pods
 **Requirement:** Scheduler efficiency, OOM prevention, and noisy-neighbour protection
@@ -150,9 +149,9 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 ## 🟡 MEDIUM PRIORITY — Operations
 
 ### OPS-1: GitOps with Flux, via Azure Arc 🚧 IN PROGRESS
-**Requirement:** Declarative deployment, drift detection, audit trail, and — critically — a path off the self-hosted runner (**SEC-8**)
-- **Current State:** Deployments are push-based: `task recreate` runs Terraform, then `helm upgrade --install` with no automatic rollback, manually triggered on a self-hosted runner living on the host itself. No drift detection, no audit trail beyond the workflow run log, and a cancelled run can leave Terraform or Helm half-applied.
-- **Improvement:** Connect the k3s cluster to Azure Arc, and install Flux as the Microsoft-managed `microsoft.flux` cluster extension (configured from Terraform, so there's no hand-maintained `flux install` output to keep in sync). Flux reconciles the chart from a specific commit that Terraform pins as the final step of each `apply` — so infrastructure (Secrets, an in-cluster values ConfigMap Terraform writes) always lands before the chart that depends on it, and a merge to `main` only deploys once the accompanying Terraform apply has actually succeeded. Terraform itself moves to a GitHub-hosted runner authenticated to Azure via OIDC (no stored credential) plus Arc's "cluster connect" for API access, which removes the need for the self-hosted runner (closing **SEC-8**) and gives remote `kubectl`/`flux` access from anywhere, not just the home LAN.
+**Requirement:** Declarative deployment, drift detection, audit trail, and automated deploys without reintroducing a self-hosted runner (**SEC-8**)
+- **Current State:** Deployments are push-based: `task recreate` runs Terraform, then `helm upgrade --install` with no automatic rollback, run by hand on the host itself. No drift detection, no audit trail, and a cancelled run can leave Terraform or Helm half-applied.
+- **Improvement:** Connect the k3s cluster to Azure Arc, and install Flux as the Microsoft-managed `microsoft.flux` cluster extension (configured from Terraform, so there's no hand-maintained `flux install` output to keep in sync). Flux reconciles the chart from a specific commit that Terraform pins as the final step of each `apply` — so infrastructure (Secrets, an in-cluster values ConfigMap Terraform writes) always lands before the chart that depends on it, and a merge to `main` only deploys once the accompanying Terraform apply has actually succeeded. Terraform itself moves to a GitHub-hosted runner authenticated to Azure via OIDC (no stored credential) plus Arc's "cluster connect" for API access, which restores automated deploys without a self-hosted runner (see **SEC-8**) and gives remote `kubectl`/`flux` access from anywhere, not just the home LAN.
 - **Note:** This is the active work — see the project's own implementation plan for the step-by-step PR sequence (Terraform publishes values as a ConfigMap → Arc-connect + Flux extension, adopting the existing release → move Terraform to GitHub-hosted runners → split the tailscale-operator/nvidia-device-plugin subcharts into their own HelmReleases).
 - **Caveat:** The Arc GitOps (Flux) extension is billed per vCPU beyond a small free allowance — expect roughly $10–15/month on this host's core count. Confirm current pricing before merging. A cheaper fallback for remote `kubectl` alone, without Arc/Flux, is the Tailscale operator's own API-server proxy over the existing tailnet.
 
@@ -321,45 +320,44 @@ A native k3s single-node cluster (installed as a systemd service, configured dec
 
 | # | ID | Title | Category |
 |---|-----|-------|----------|
-| 1 | SEC-8 | Lock down the self-hosted runner (immediate mitigations) | Security |
-| 2 | OPS-1 | GitOps with Flux, via Azure Arc — retires the self-hosted runner | Operations |
-| 3 | REL-3 | Back up config data | Reliability |
-| 4 | SEC-5 | Pin all images to a real tag or digest | Security |
-| 5 | REL-6 | Switch pinned images from `pullPolicy: Always` to `IfNotPresent` | Reliability |
-| 6 | SEC-9 | Split the tailnet ACL into consumer/admin tiers | Security |
-| 7 | OPS-8 | Validate the Helm chart in CI (`helm template`/`helm lint`) | Operations |
-| 8 | REL-1 | Add missing health probes (Gluetun, Home Assistant) | Reliability |
-| 9 | SEC-1 | Add resource requests/limits to all pods | Security |
-| 10 | OPS-5 | Profile resource usage over a representative period (VPA recommend mode) | Operations |
-| 11 | PERF-2 | Prioritize Jellyfin under contention (PriorityClass + guaranteed QoS) | Performance |
-| 12 | MAINT-2 | Remove dead values (`calibre` block, unused `clusterIP` pins) | Maintainability |
-| 13 | MAINT-3 | Remove the pass-through Key Vault | Maintainability |
-| 14 | SEC-3 | Confirm purge protection on the common Key Vault | Security |
-| 15 | SEC-11 | Harden the Terraform state storage account | Security |
-| 16 | OPS-4 | Add Azure resource locks | Operations |
-| 17 | OPS-9 | Detect app-level config drift after infra changes | Operations |
-| 18 | SEC-2 | Add pod security contexts (test per-image first — see caveat) | Security |
-| 19 | SEC-10 | Pod Security Admission in warn/audit mode | Security |
-| 20 | SEC-4 | Add NetworkPolicies | Security |
-| 21 | OPS-6 | Rely on Flux's automated rollback on failed deploy | Operations |
-| 22 | FEAT-4 | Homepage dashboard (also closes one OPS-9 drift source) | Features |
-| 23 | PERF-1 | Scale-to-zero for idle apps (KEDA, cron tier first) | Performance |
-| 24 | OBS-1 | Deploy kube-prometheus-stack | Observability |
-| 25 | OBS-2 | Deploy Loki + Promtail | Observability |
-| 26 | OPS-2 | External Secrets Operator for secret rotation | Operations |
-| 27 | SEC-6 | Container vulnerability scanning (Trivy/Polaris/Falco) | Security |
-| 28 | OPS-10 | Pin the k3s version | Operations |
-| 29 | OBS-4 | Application-level metrics (APM) | Observability |
-| 30 | STOR-1 | Storage class tiering | Storage |
-| 31 | STOR-2 | PostgreSQL for *arr metadata | Storage |
-| 32 | MAINT-4 | DRY the Helm templates | Maintainability |
-| 33 | MAINT-5 | Pin the dev toolchain | Maintainability |
-| 34 | FEAT-2 | Unpackerr auto-extraction | Features |
-| 35 | FEAT-5 | GPU time-slicing / NVIDIA GPU Operator | Features |
-| 36 | OPS-7 | IaC enhancement (Terraform-provisioned k3s, reusable modules) | Operations |
-| 37 | REL-5 | Multi-node cluster support (needs new hardware — see caveat) | Reliability |
-| 38 | QA-1 | Helm chart automated testing (broader than OPS-8) | Quality |
-| 39 | PERF-3 | Usage-aware dynamic throttling (custom build — see note) | Performance |
+| 1 | OPS-1 | GitOps with Flux, via Azure Arc | Operations |
+| 2 | REL-3 | Back up config data | Reliability |
+| 3 | SEC-5 | Pin all images to a real tag or digest | Security |
+| 4 | REL-6 | Switch pinned images from `pullPolicy: Always` to `IfNotPresent` | Reliability |
+| 5 | SEC-9 | Split the tailnet ACL into consumer/admin tiers | Security |
+| 6 | OPS-8 | Validate the Helm chart in CI (`helm template`/`helm lint`) | Operations |
+| 7 | REL-1 | Add missing health probes (Gluetun, Home Assistant) | Reliability |
+| 8 | SEC-1 | Add resource requests/limits to all pods | Security |
+| 9 | OPS-5 | Profile resource usage over a representative period (VPA recommend mode) | Operations |
+| 10 | PERF-2 | Prioritize Jellyfin under contention (PriorityClass + guaranteed QoS) | Performance |
+| 11 | MAINT-2 | Remove dead values (`calibre` block, unused `clusterIP` pins) | Maintainability |
+| 12 | MAINT-3 | Remove the pass-through Key Vault | Maintainability |
+| 13 | SEC-3 | Confirm purge protection on the common Key Vault | Security |
+| 14 | SEC-11 | Harden the Terraform state storage account | Security |
+| 15 | OPS-4 | Add Azure resource locks | Operations |
+| 16 | OPS-9 | Detect app-level config drift after infra changes | Operations |
+| 17 | SEC-2 | Add pod security contexts (test per-image first — see caveat) | Security |
+| 18 | SEC-10 | Pod Security Admission in warn/audit mode | Security |
+| 19 | SEC-4 | Add NetworkPolicies | Security |
+| 20 | OPS-6 | Rely on Flux's automated rollback on failed deploy | Operations |
+| 21 | FEAT-4 | Homepage dashboard (also closes one OPS-9 drift source) | Features |
+| 22 | PERF-1 | Scale-to-zero for idle apps (KEDA, cron tier first) | Performance |
+| 23 | OBS-1 | Deploy kube-prometheus-stack | Observability |
+| 24 | OBS-2 | Deploy Loki + Promtail | Observability |
+| 25 | OPS-2 | External Secrets Operator for secret rotation | Operations |
+| 26 | SEC-6 | Container vulnerability scanning (Trivy/Polaris/Falco) | Security |
+| 27 | OPS-10 | Pin the k3s version | Operations |
+| 28 | OBS-4 | Application-level metrics (APM) | Observability |
+| 29 | STOR-1 | Storage class tiering | Storage |
+| 30 | STOR-2 | PostgreSQL for *arr metadata | Storage |
+| 31 | MAINT-4 | DRY the Helm templates | Maintainability |
+| 32 | MAINT-5 | Pin the dev toolchain | Maintainability |
+| 33 | FEAT-2 | Unpackerr auto-extraction | Features |
+| 34 | FEAT-5 | GPU time-slicing / NVIDIA GPU Operator | Features |
+| 35 | OPS-7 | IaC enhancement (Terraform-provisioned k3s, reusable modules) | Operations |
+| 36 | REL-5 | Multi-node cluster support (needs new hardware — see caveat) | Reliability |
+| 37 | QA-1 | Helm chart automated testing (broader than OPS-8) | Quality |
+| 38 | PERF-3 | Usage-aware dynamic throttling (custom build — see note) | Performance |
 
 ---
 
