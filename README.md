@@ -21,7 +21,10 @@ Order matters: install the container toolkit **before** k3s, because k3s only pr
 1. **NVIDIA driver and device nodes**
 
     ``` shell
-    sudo ubuntu-drivers install
+    # The 580 branch is the last to support Pascal cards such as the GTX 1060. Name it explicitly:
+    # `ubuntu-drivers install` has recommended 470 on this host, and 595+ and the `-open` variants
+    # do not support Pascal. On a newer GPU, use the branch `ubuntu-drivers devices` lists for it.
+    sudo apt install nvidia-driver-580
     sudo systemctl enable --now nvidia-persistenced
     nvidia-smi          # must list the GPU
     ls /dev/nvidia*     # nvidia0, nvidiactl, nvidia-uvm must exist
@@ -38,6 +41,14 @@ Order matters: install the container toolkit **before** k3s, because k3s only pr
     task k3s:cluster:install
     task k3s:use-kube-context
     ```
+
+    This also installs an AppArmor profile naming k3s's `runc`
+    ([`k3s/apparmor-k3s-runc`](k3s/apparmor-k3s-runc)), which Ubuntu 26.04 needs: without it,
+    processes inside a container cannot signal each other and host AppArmor profiles can attach to
+    container binaries. Once the apps are deployed, `task k3s:apparmor:check` verifies it.
+
+    **Before upgrading an existing host from 24.04 to 26.04**, run `task k3s:apparmor:install`.
+    The profile loads on both releases, and containers started after the upgrade need it.
 
 1. **Confirm k3s found the GPU runtime.** k3s writes the nvidia runtime into containerd's
    config itself once it detects the host toolkit — there is no custom node image to build:
