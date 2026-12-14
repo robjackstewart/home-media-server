@@ -62,7 +62,7 @@ lingarr:
   libretranslate:
     image:
       repository: libretranslate/libretranslate
-      tag: 'v1.10.0'
+      tag: 'v1.11.0'
       registry: docker.io
       pullPolicy: IfNotPresent
     # Comma-separated ISO codes to download and load models for - must cover every source and
