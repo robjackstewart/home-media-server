@@ -175,7 +175,7 @@ kavita:
   clusterIP: 10.43.178.134
   image:
     repository: linuxserver/kavita
-    tag: '0.9.1'
+    tag: '0.9.2'
     registry: lscr.io
     pullPolicy: Always
   ports:
