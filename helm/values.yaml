@@ -194,7 +194,7 @@ prowlarr:
       http: 8191
   image:
     repository: linuxserver/prowlarr
-    tag: '3.1.0'
+    tag: '3.2.1'
     registry: lscr.io
     pullPolicy: Always
   ports:
