@@ -118,7 +118,7 @@ heimdall:
   clusterIP: 10.43.181.121
   image:
     repository: linuxserver/heimdall
-    tag: '2.8.7'
+    tag: '2.8.8'
     registry: lscr.io
     pullPolicy: Always
   ports:
