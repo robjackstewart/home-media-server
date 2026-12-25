@@ -3,6 +3,7 @@ version: '3'
 env:
   K3S_CONFIG_DIR: /etc/rancher/k3s
   K3S_CONFIG_FILE: /etc/rancher/k3s/config.yaml
+  K3S_APPARMOR_PROFILE: /etc/apparmor.d/k3s-runc
 
 tasks:
   environment:check:
@@ -25,11 +26,34 @@ tasks:
   cluster:install:
     desc: Install or upgrade k3s using the config in this directory.
     cmds:
+      # Before k3s starts, so that no container is ever created without it.
+      - task: apparmor:install
       - sudo mkdir -p $K3S_CONFIG_DIR
       - sudo cp {{.TASKFILE_DIR}}/config.yaml $K3S_CONFIG_FILE
       - sudo cp {{.TASKFILE_DIR}}/resolv.conf $K3S_CONFIG_DIR/resolv.conf
       - curl -sfL https://get.k3s.io | sh -
       - sudo systemctl enable --now k3s
+
+  apparmor:install:
+    desc: Install and load the AppArmor profile that names k3s's runc (needed on Ubuntu 26.04).
+    cmds:
+      # Loaded again at every boot by apparmor.service. Containers that are already running keep
+      # the label they started with until their pod restarts; restarting k3s does not restart them.
+      - sudo install -m 644 {{.TASKFILE_DIR}}/apparmor-k3s-runc $K3S_APPARMOR_PROFILE
+      - sudo apparmor_parser -r $K3S_APPARMOR_PROFILE
+
+  apparmor:check:
+    desc: Confirm the k3s-runc profile is loaded and no container has a stacked AppArmor label.
+    cmds:
+      - sudo grep -q '^k3s-runc ' /sys/kernel/security/apparmor/profiles
+      # Require at least one confined container, so an unreadable or empty list is not a pass.
+      - ps -eo label= | grep -q '^cri-containerd\.apparmor\.d'
+      - cmd: |
+          # Either order occurs. label goes last because ps truncates every other column.
+          if ps -ewwo pid=,comm=,label= | grep -E 'cri-containerd\.apparmor\.d//&|//&cri-containerd\.apparmor\.d'; then
+            echo "Containers above have a stacked AppArmor label. Run 'task k3s:apparmor:install', then restart their pods." >&2
+            exit 1
+          fi
 
   gpu:check:
     desc: Confirm k3s auto-detected the NVIDIA container runtime and the GPU is schedulable.
